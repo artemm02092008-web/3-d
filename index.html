@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Завод и железная дорога — 3D сцена</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #e8eef2; font-family: sans-serif; }
+    #info {
+      position: absolute; top: 12px; left: 12px;
+      background: rgba(255, 255, 255, 0.85); padding: 8px 14px;
+      border-radius: 8px; font-size: 14px; color: #222; pointer-events: none;
+    }
+  </style>
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com",
+        "three/addons/": "https://unpkg.com"
+      }
+    }
+  </script>
+
+</head>
+<body>
+  <div id="info">ЛКМ — вращать | Колёсико — приблизить | ПКМ — двигать</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    // 1. Сцена, камера и рендер
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdce6ee);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(18, 22, 26);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 3, 2);
+    controls.update();
+
+    // 2. Освещение
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.4);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    dirLight.position.set(25, 40, 20);
+    scene.add(dirLight);
+
+    // Вспомогательная функция линейной интерполяции по ключевым точкам (Blender X,Y,Z -> Three.js X,Z,-Y)
+    function bPos(bx, by, bz) {
+      return new THREE.Vector3(bx, bz, -by);
+    }
+
+    function lerpKeyframes(t, keys) {
+      if (t <= keys[0].f) return keys[0].v.clone();
+      if (t >= keys[keys.length - 1].f) return keys[keys.length - 1].v.clone();
+      for (let i = 0; i < keys.length - 1; i++) {
+        if (t >= keys[i].f && t <= keys[i + 1].f) {
+          const alpha = (t - keys[i].f) / (keys[i + 1].f - keys[i].f);
+          return keys[i].v.clone().lerp(keys[i + 1].v, alpha);
+        }
+      }
+      return keys[0].v.clone();
+    }
+
+    function lerpAngle(t, keys) {
+      if (t <= keys[0].f) return keys[0].a;
+      if (t >= keys[keys.length - 1].f) return keys[keys.length - 1].a;
+      for (let i = 0; i < keys.length - 1; i++) {
+        if (t >= keys[i].f && t <= keys[i + 1].f) {
+          const alpha = (t - keys[i].f) / (keys[i + 1].f - keys[i].f);
+          return THREE.MathUtils.lerp(keys[i].a, keys[i + 1].a, alpha);
+        }
+      }
+      return keys[0].a;
+    }
+
+    // 3. Загрузка модели из Blender
+    let train, truck, worker;
+    const crates = [];
+    const smokePuffs = [];
+
+    const loader = new GLTFLoader();
+    loader.load('./factory.glb', (gltf) => {
+      const model = gltf.scene;
+      scene.add(model);
+
+      train = model.getObjectByName('Final_Train');
+      truck = model.getObjectByName('Final_Truck');
+      worker = model.getObjectByName('Final_Worker');
+
+      for (let i = 1; i <= 4; i++) {
+        const c = model.getObjectByName(`Final_Cargo_${i}`);
+        if (c) crates.push(c);
+      }
+
+      // Собираем все шарики дыма, если они есть в модели
+      model.traverse((child) => {
+        if (child.isMesh && (child.name.startsWith('Smoke_') || child.position.y > 7.5)) {
+          if (child.scale.x < 2.0 && child.geometry) {
+            smokePuffs.push({
+              mesh: child,
+              basePos: child.position.clone(),
+              offset: Math.random() * 100
+            });
+          }
+        }
+      });
+    });
+
+    // 4. Параметры сценария (420 кадров при 24 fps)
+    const SCALE = 1.4;
+    const TRACK_Y = 18.0;
+    const PZ = 0.5;
+    const pickY = TRACK_Y - 1.45 * SCALE;
+    const dropY = 11.5 + 1.35;
+    const cargoZ = 1.12 * SCALE;
+
+    const localOffsets = [(-6.5 - 1.1) * SCALE, (-6.5 + 1.1) * SCALE, (-12.5 - 1.1) * SCALE, (-12.5 + 1.1) * SCALE];
+    // Локальные координаты в кузове (в системе Three.js: X, Y_высота, Z_глубина)
+    const bedOffsetsThree = [
+      new THREE.Vector3(0.25, 1.09,  0.36),
+      new THREE.Vector3(1.15, 1.09,  0.36),
+      new THREE.Vector3(0.25, 1.09, -0.36),
+      new THREE.Vector3(1.15, 1.09, -0.36),
+    ];
+
+    const trainKeys = [
+      { f: 1,   v: bPos(-65.0, TRACK_Y, 0) },
+      { f: 60,  v: bPos(14.0,  TRACK_Y, 0) },
+      { f: 265, v: bPos(14.0,  TRACK_Y, 0) },
+      { f: 320, v: bPos(95.0,  TRACK_Y, 0) },
+    ];
+
+    const truckPosKeys = [
+      { f: 1,   v: bPos(-8.5, -5.5, PZ) },
+      { f: 25,  v: bPos(-8.5, 11.5, PZ) },
+      { f: 32,  v: bPos(-8.5, 11.5, PZ) },
+      { f: 50,  v: bPos(3.5,  11.5, PZ) },
+      { f: 265, v: bPos(3.5,  11.5, PZ) },
+      { f: 295, v: bPos(-8.5, 11.5, PZ) },
+      { f: 305, v: bPos(-8.5, 11.5, PZ) },
+      { f: 340, v: bPos(-8.5, -5.5, PZ) },
+      { f: 350, v: bPos(-8.5, -5.5, PZ) },
+      { f: 375, v: bPos(2.5,  -5.5, PZ) },
+      { f: 395, v: bPos(2.5,  -5.5, PZ) },
+      { f: 420, v: bPos(0.5,  -4.3, PZ) },
+    ];
+
+    const truckRotKeys = [
+      { f: 1,   a: THREE.MathUtils.degToRad(-90) },
+      { f: 25,  a: THREE.MathUtils.degToRad(-90) },
+      { f: 32,  a: 0 },
+      { f: 295, a: 0 },
+      { f: 305, a: THREE.MathUtils.degToRad(90) },
+      { f: 340, a: THREE.MathUtils.degToRad(90) },
+      { f: 350, a: THREE.MathUtils.degToRad(180) },
+      { f: 375, a: THREE.MathUtils.degToRad(180) },
+      { f: 395, a: THREE.MathUtils.degToRad(90) },
+      { f: 420, a: THREE.MathUtils.degToRad(90) },
+    ];
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const elapsed = clock.getElapsedTime();
+      const frame = ((elapsed * 24) % 420) + 1; // Зацикленная шкала 1..420 кадров
+
+      // Движение поезда
+      if (train) {
+        train.position.copy(lerpKeyframes(frame, trainKeys));
+      }
+
+      // Движение грузовика
+      if (truck) {
+        truck.position.copy(lerpKeyframes(frame, truckPosKeys));
+        truck.rotation.y = lerpAngle(frame, truckRotKeys);
+        truck.updateMatrixWorld();
+      }
+
+      // Движение грузчика и 4 коробок
+      if (worker && crates.length === 4 && truck) {
+        let activeWorkerPos = bPos(3.5, pickY, 0);
+        let activeWorkerRot = THREE.MathUtils.degToRad(90);
+
+        for (let i = 0; i < 4; i++) {
+          const crate = crates[i];
+          const lx = localOffsets[i];
+          const wagonX = 14.0 + lx;
+          const bedX = 3.5 + bedOffsetsThree[i].x;
+          const bedY = 11.5 - bedOffsetsThree[i].z;
+          const bedZ = PZ + bedOffsetsThree[i].y;
+
+          const tStart = 65 + i * 48;
+          const tAtWagon = tStart + 10;
+          const tTurned = tAtWagon + 6;
+          const tAtTruck = tTurned + 16;
+          const tPlaced = tAtTruck + 6;
+
+          if (frame < 60) {
+            // Едет в поезде
+            const trainBx = lerpKeyframes(frame, trainKeys).x;
+            crate.position.copy(bPos(trainBx + lx, TRACK_Y, cargoZ));
+            crate.rotation.set(0, 0, 0);
+          } else if (frame < tAtWagon) {
+            // Ждет в стоящем вагоне
+            crate.position.copy(bPos(wagonX, TRACK_Y, cargoZ));
+            crate.rotation.set(0, 0, 0);
+            if (frame >= tStart) {
+              activeWorkerPos = lerpKeyframes(frame, [
+                { f: tStart, v: activeWorkerPos },
+                { f: tAtWagon, v: bPos(wagonX, pickY, 0) }
+              ]);
+              activeWorkerRot = THREE.MathUtils.degToRad(90);
+            }
+          } else if (frame < tTurned) {
+            // Грузчик берет и поворачивается
+            crate.position.copy(lerpKeyframes(frame, [
+              { f: tAtWagon, v: bPos(wagonX, TRACK_Y, cargoZ) },
+              { f: tTurned,  v: bPos(wagonX, pickY - 0.55 * SCALE, 1.35 * SCALE) }
+            ]));
+            activeWorkerPos = bPos(wagonX, pickY, 0);
+            activeWorkerRot = lerpAngle(frame, [
+              { f: tAtWagon, a: THREE.MathUtils.degToRad(90) },
+              { f: tTurned,  a: THREE.MathUtils.degToRad(-90) }
+            ]);
+          } else if (frame < tAtTruck) {
+            // Несет к грузовику
+            crate.position.copy(lerpKeyframes(frame, [
+              { f: tTurned,  v: bPos(wagonX, pickY - 0.55 * SCALE, 1.35 * SCALE) },
+              { f: tAtTruck, v: bPos(bedX, dropY - 0.55 * SCALE, PZ + 1.35) }
+            ]));
+            activeWorkerPos = lerpKeyframes(frame, [
+              { f: tTurned,  v: bPos(wagonX, pickY, 0) },
+              { f: tAtTruck, v: bPos(bedX, dropY, PZ) }
+            ]);
+            activeWorkerRot = THREE.MathUtils.degToRad(-90);
+          } else if (frame < tPlaced) {
+            // Кладет в кузов
+            crate.position.copy(lerpKeyframes(frame, [
+              { f: tAtTruck, v: bPos(bedX, dropY - 0.55 * SCALE, PZ + 1.35) },
+              { f: tPlaced,  v: bPos(bedX, bedY, bedZ) }
+            ]));
+            activeWorkerPos = bPos(bedX, dropY, PZ);
+            activeWorkerRot = THREE.MathUtils.degToRad(-90);
+          } else {
+            // Намертво приклеена к кузову грузовика через матрицу Three.js!
+            crate.position.copy(bedOffsetsThree[i]).applyMatrix4(truck.matrixWorld);
+            crate.rotation.copy(truck.rotation);
+          }
+        }
+
+        worker.position.copy(activeWorkerPos);
+        worker.rotation.y = activeWorkerRot;
+      }
+
+      // Непрерывный дым из труб в Three.js
+      smokePuffs.forEach((p) => {
+        const cycle = ((elapsed * 25 + p.offset) % 50) / 50; // 0..1
+        p.mesh.position.y = p.basePos.y + cycle * 4.2;
+p.mesh.position.x = p.basePos.x + cycle * 0.4;
+const s = cycle < 0.7 ? (0.3 + cycle * 0.8) : (1.0 - (cycle - 0.7) * 3.2);
+p.mesh.scale.setScalar(Math.max(0.01, s));
+});
+renderer.render(scene, camera);
+}
+window.addEventListener('resize', () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
+animate();
