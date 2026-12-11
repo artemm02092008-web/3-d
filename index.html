@@ -23,22 +23,19 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
       }
     </style>
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "https://jsdelivr.net",
-          "three/addons/": "https://jsdelivr.net"
-        }
-      }
-    </script>
   </head>
   <body>
     <div id="info">Загрузка 3D-модели завода...</div>
 
     <script type="module">
-      import * as THREE from "three";
-      import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-      import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+      const CDN = "https://" + "cdn.jsdelivr.net/npm/three@0.160.0";
+      const THREE = await import(CDN + "/build/three.module.js");
+      const { OrbitControls } = await import(
+        CDN + "/examples/jsm/controls/OrbitControls.js"
+      );
+      const { GLTFLoader } = await import(
+        CDN + "/examples/jsm/loaders/GLTFLoader.js"
+      );
 
       const infoBox = document.getElementById("info");
       const scene = new THREE.Scene();
@@ -143,6 +140,7 @@
           infoBox.textContent = "Ошибка загрузки factory.glb: " + error.message;
         }
       );
+
       const SCALE = 1.4;
       const TRACK_Y = 18.0;
       const PZ = 0.5;
@@ -205,9 +203,7 @@
         const elapsed = clock.getElapsedTime();
         const frame = ((elapsed * 24) % 420) + 1;
 
-        if (train) {
-          train.position.copy(lerpKeyframes(frame, trainKeys));
-        }
+        if (train) train.position.copy(lerpKeyframes(frame, trainKeys));
 
         if (truck) {
           truck.position.copy(lerpKeyframes(frame, truckPosKeys));
