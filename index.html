@@ -11,31 +11,56 @@
         background: #dce6ee;
         font-family: sans-serif;
       }
-      #info {
+      #ui {
         position: absolute;
         top: 12px;
         left: 12px;
-        background: rgba(255, 255, 255, 0.9);
-        padding: 10px 16px;
-        border-radius: 8px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 10px 14px;
+        border-radius: 10px;
         font-size: 14px;
         color: #222;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+        z-index: 10;
+      }
+      button {
+        border: none;
+        background: #2b6cb0;
+        color: #fff;
+        padding: 6px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      button:hover {
+        background: #1e4e8c;
       }
     </style>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
   </head>
   <body>
-    <div id="info">Загрузка 3D-модели завода...</div>
+    <div id="ui">
+      <span id="info">Загрузка 3D-модели...</span>
+      <button id="btnPause">Пауза</button>
+      <button id="btnReset">Камера</button>
+    </div>
 
     <script type="module">
-      const CDN = "https://" + "cdn.jsdelivr.net/npm/three@0.160.0";
-      const THREE = await import(CDN + "/build/three.module.js");
-      const { OrbitControls } = await import(
-        CDN + "/examples/jsm/controls/OrbitControls.js"
-      );
-      const { GLTFLoader } = await import(
-        CDN + "/examples/jsm/loaders/GLTFLoader.js"
-      );
+      import * as THREE from "three";
+      import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+      import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
       const infoBox = document.getElementById("info");
       const scene = new THREE.Scene();
@@ -47,7 +72,9 @@
         0.1,
         1000
       );
-      camera.position.set(18, 22, 26);
+      const defaultCamPos = new THREE.Vector3(20, 24, 28);
+      const defaultTarget = new THREE.Vector3(0, 3, 2);
+      camera.position.copy(defaultCamPos);
 
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
@@ -55,8 +82,21 @@
       document.body.appendChild(renderer.domElement);
 
       const controls = new OrbitControls(camera, renderer.domElement);
-      controls.target.set(0, 3, 2);
+      controls.target.copy(defaultTarget);
       controls.update();
+
+      document.getElementById("btnReset").onclick = () => {
+        camera.position.copy(defaultCamPos);
+        controls.target.copy(defaultTarget);
+        controls.update();
+      };
+
+      let isPaused = false;
+      const btnPause = document.getElementById("btnPause");
+      btnPause.onclick = () => {
+        isPaused = !isPaused;
+        btnPause.textContent = isPaused ? "Продолжить" : "Пауза";
+      };
 
       scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.5));
       const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -95,6 +135,7 @@
       let train, truck, worker;
       const crates = [];
       const smokePuffs = [];
+      let truckCenter = new THREE.Vector3();
 
       const loader = new GLTFLoader();
       loader.load(
@@ -112,32 +153,45 @@
             if (c) crates.push(c);
           }
 
+          // --- ДЫМ ---
           model.traverse((child) => {
-            if (
-              child.isMesh &&
-              (child.name.startsWith("Smoke_") || child.position.y > 7.5)
-            ) {
-              if (child.scale.x < 2.0 && child.geometry) {
-                smokePuffs.push({
-                  mesh: child,
-                  basePos: child.position.clone(),
-                  offset: Math.random() * 100,
-                });
-              }
+            if (!child.isMesh || !child.geometry) return;
+
+            const box = new THREE.Box3().setFromObject(child);
+            const size = new THREE.Vector3();
+            box.getSize(size);
+            const center = new THREE.Vector3();
+            box.getCenter(center);
+
+            const isSmokeBall =
+              child.name.startsWith("Smoke_") ||
+              (center.y > 8.0 && size.y < 1.5 && size.x < 1.5 && size.z < 1.5);
+
+            if (isSmokeBall) {
+              child.material = child.material.clone();
+              child.material.transparent = true;
+              child.material.opacity = 1.0;
+
+              smokePuffs.push({
+                mesh: child,
+                basePos: child.position.clone(),
+                baseScale: child.scale.clone(),
+                offset: Math.random() * 100,
+              });
             }
           });
 
-          infoBox.textContent =
-            "ЛКМ — вращать | Колёсико — приблизить | ПКМ — двигать";
+          infoBox.textContent = "ЛКМ — вращать | Колёсико — зум";
         },
         (xhr) => {
           if (xhr.total > 0) {
-            const percent = Math.round((xhr.loaded / xhr.total) * 100);
-            infoBox.textContent = `Загрузка модели: ${percent}%`;
+            infoBox.textContent = `Загрузка: ${Math.round(
+              (xhr.loaded / xhr.total) * 100
+            )}%`;
           }
         },
-        (error) => {
-          infoBox.textContent = "Ошибка загрузки factory.glb: " + error.message;
+        (err) => {
+          infoBox.textContent = "Ошибка: " + err.message;
         }
       );
 
@@ -153,12 +207,6 @@
         (-6.5 + 1.1) * SCALE,
         (-12.5 - 1.1) * SCALE,
         (-12.5 + 1.1) * SCALE,
-      ];
-      const bedOffsetsThree = [
-        new THREE.Vector3(0.25, 1.09, 0.36),
-        new THREE.Vector3(1.15, 1.09, 0.36),
-        new THREE.Vector3(0.25, 1.09, -0.36),
-        new THREE.Vector3(1.15, 1.09, -0.36),
       ];
 
       const trainKeys = [
@@ -196,21 +244,31 @@
         { f: 420, a: THREE.MathUtils.degToRad(90) },
       ];
 
+      let simTime = 0;
       const clock = new THREE.Clock();
 
       function animate() {
         requestAnimationFrame(animate);
-        const elapsed = clock.getElapsedTime();
-        const frame = ((elapsed * 24) % 420) + 1;
+        const dt = clock.getDelta();
+        if (!isPaused) simTime += dt;
 
-        if (train) train.position.copy(lerpKeyframes(frame, trainKeys));
+        const frame = ((simTime * 24) % 420) + 1;
 
+        // --- ПОЕЗД ---
+        if (train) {
+          train.position.copy(lerpKeyframes(frame, trainKeys));
+        }
+
+        // --- ГРУЗОВИК ---
         if (truck) {
           truck.position.copy(lerpKeyframes(frame, truckPosKeys));
           truck.rotation.y = lerpAngle(frame, truckRotKeys);
-          truck.updateMatrixWorld();
+          truck.updateMatrixWorld(true);
+          // Запоминаем реальный центр грузовика (в мировых координатах)
+          truckCenter.copy(truck.position);
         }
 
+        // --- РАБОЧИЙ И КОРОБКИ (УПРОЩЕННАЯ ЛОГИКА) ---
         if (worker && crates.length === 4 && truck) {
           let activeWorkerPos = bPos(3.5, pickY, 0);
           let activeWorkerRot = THREE.MathUtils.degToRad(90);
@@ -219,9 +277,17 @@
             const crate = crates[i];
             const lx = localOffsets[i];
             const wagonX = 14.0 + lx;
-            const bedX = 3.5 + bedOffsetsThree[i].x;
-            const bedY = 11.5 - bedOffsetsThree[i].z;
-            const bedZ = PZ + bedOffsetsThree[i].y;
+
+            // Коробка просто летит в центр грузовика, только чуть выше
+            const targetBedWorld = truckCenter.clone();
+            targetBedWorld.y += 1;
+
+            // Слегка разносим коробки, чтобы они не слиплись в центре
+            targetBedWorld.x += i % 2 === 0 ? -0.3 : 0.3;
+            targetBedWorld.z += i > 1 ? -0.3 : 0.3;
+
+            const dropPosForWorker = targetBedWorld.clone();
+            dropPosForWorker.y += 0.5;
 
             const tStart = 65 + i * 48;
             const tAtWagon = tStart + 10;
@@ -265,34 +331,27 @@
                     f: tTurned,
                     v: bPos(wagonX, pickY - 0.55 * SCALE, 1.35 * SCALE),
                   },
-                  {
-                    f: tAtTruck,
-                    v: bPos(bedX, dropY - 0.55 * SCALE, PZ + 1.35),
-                  },
+                  { f: tAtTruck, v: dropPosForWorker },
                 ])
               );
               activeWorkerPos = lerpKeyframes(frame, [
                 { f: tTurned, v: bPos(wagonX, pickY, 0) },
-                { f: tAtTruck, v: bPos(bedX, dropY, PZ) },
+                { f: tAtTruck, v: dropPosForWorker },
               ]);
               activeWorkerRot = THREE.MathUtils.degToRad(-90);
             } else if (frame < tPlaced) {
               crate.position.copy(
                 lerpKeyframes(frame, [
-                  {
-                    f: tAtTruck,
-                    v: bPos(bedX, dropY - 0.55 * SCALE, PZ + 1.35),
-                  },
-                  { f: tPlaced, v: bPos(bedX, bedY, bedZ) },
+                  { f: tAtTruck, v: dropPosForWorker },
+                  { f: tPlaced, v: targetBedWorld },
                 ])
               );
-              activeWorkerPos = bPos(bedX, dropY, PZ);
+              activeWorkerPos = dropPosForWorker;
               activeWorkerRot = THREE.MathUtils.degToRad(-90);
             } else {
-              crate.position
-                .copy(bedOffsetsThree[i])
-                .applyMatrix4(truck.matrixWorld);
-              crate.rotation.copy(truck.rotation);
+              // Коробка привязывается к грузовику
+              crate.position.copy(targetBedWorld);
+              crate.quaternion.copy(truck.quaternion);
             }
           }
 
@@ -300,12 +359,13 @@
           worker.rotation.y = activeWorkerRot;
         }
 
+        // --- ДЫМ ---
         smokePuffs.forEach((p) => {
-          const cycle = ((elapsed * 25 + p.offset) % 50) / 50;
-          p.mesh.position.y = p.basePos.y + cycle * 4.2;
-          p.mesh.position.x = p.basePos.x + cycle * 0.4;
-          const s = cycle < 0.7 ? 0.3 + cycle * 0.8 : 1.0 - (cycle - 0.7) * 3.2;
-          p.mesh.scale.setScalar(Math.max(0.01, s));
+          const cycle = ((simTime * 24 + p.offset) % 50) / 50;
+          p.mesh.position.y = p.basePos.y + cycle * 3.8;
+          p.mesh.position.x = p.basePos.x + cycle * 0.35;
+          const s = cycle < 0.7 ? 0.4 + cycle * 0.8 : 1.0 - (cycle - 0.7) * 3.2;
+          p.mesh.scale.copy(p.baseScale).multiplyScalar(Math.max(0.01, s));
         });
 
         renderer.render(scene, camera);
